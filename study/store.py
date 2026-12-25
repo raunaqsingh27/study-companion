@@ -3,6 +3,7 @@ import hashlib
 
 import numpy as np
 import psycopg
+from psycopg.types.json import Jsonb
 from pgvector.psycopg import register_vector
 
 from .pdf import chunk_pages, read_pages
@@ -19,6 +20,11 @@ CREATE TABLE IF NOT EXISTS chunks (
     id SERIAL PRIMARY KEY,
     document_id INT NOT NULL REFERENCES documents ON DELETE CASCADE,
     page INT NOT NULL, content TEXT NOT NULL, embedding vector(768) NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (
+    id SERIAL PRIMARY KEY,
+    subject_id INT NOT NULL REFERENCES subjects ON DELETE CASCADE,
+    role TEXT NOT NULL, content TEXT NOT NULL,
+    sources JSONB NOT NULL DEFAULT '[]');
 """
 
 
@@ -74,3 +80,22 @@ class Store:
             "FROM chunks c JOIN documents d ON d.id = c.document_id "
             "WHERE d.subject_id = %s ORDER BY c.embedding <=> %s LIMIT %s",
             (vector, subject_id, vector, k)).fetchall()
+
+    # Chat memory: one saved thread per subject.
+    def history(self, subject_id: int) -> list[tuple]:
+        """(role, content, sources), oldest first."""
+        return self.db.execute(
+            "SELECT role, content, sources FROM messages "
+            "WHERE subject_id=%s ORDER BY id", (subject_id,)).fetchall()
+
+    def save_turn(self, subject_id: int, question: str, answer: str, sources: list):
+        with self.db.transaction():
+            for role, content, src in (("user", question, []),
+                                       ("assistant", answer, sources)):
+                self.db.execute(
+                    "INSERT INTO messages (subject_id, role, content, sources) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (subject_id, role, content, Jsonb(src)))
+
+    def clear_history(self, subject_id: int):
+        self.db.execute("DELETE FROM messages WHERE subject_id=%s", (subject_id,))
