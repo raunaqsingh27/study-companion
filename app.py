@@ -3,6 +3,7 @@ import os
 import streamlit as st
 from dotenv import load_dotenv
 
+from study.chat import ChatLLM, build_prompt, make_sources, standalone_question
 from study.embed import GeminiEmbedder
 from study.store import Store
 
@@ -16,6 +17,15 @@ if not os.getenv("GEMINI_API_KEY") or not os.getenv("DATABASE_URL"):
 
 store = Store(os.environ["DATABASE_URL"], GeminiEmbedder())
 
+
+def show_sources(sources):
+    if sources:
+        with st.expander("Sources"):
+            for s in sources:
+                st.markdown(f"**[{s['n']}] {s['file']}, page {s['page']}**")
+                st.text(s["text"])
+
+
 with st.sidebar:
     with st.form("new_subject", clear_on_submit=True):
         name = st.text_input("New subject", placeholder="DBMS")
@@ -27,25 +37,44 @@ with st.sidebar:
 if not subject:
     st.info("Create a subject in the sidebar to begin.")
     st.stop()
+subject_id = subjects[subject]
 
-files = st.file_uploader(f"Notes for {subject}", type="pdf",
-                         accept_multiple_files=True)
-if st.button("Add notes", disabled=not files):
-    for file in files:
+with st.sidebar:
+    files = st.file_uploader(f"Notes for {subject}", type="pdf",
+                             accept_multiple_files=True)
+    if st.button("Add notes", disabled=not files):
+        for file in files:
+            try:
+                with st.spinner(f"Reading {file.name}"):
+                    n = store.add_document(subject_id, file.name, file.getvalue())
+                st.success(f"{file.name}: " + (f"added {n} chunks" if n else "already added"))
+            except Exception as e:
+                st.error(f"{file.name}: {e}")
+    if st.button("Clear chat"):
+        store.clear_history(subject_id)
+
+history = store.history(subject_id)
+for role, content, sources in history:
+    with st.chat_message(role):
+        st.markdown(content)
+        show_sources(sources)
+
+if question := st.chat_input(f"Ask about {subject}"):
+    st.chat_message("user").markdown(question)
+    with st.chat_message("assistant"):
         try:
-            with st.spinner(f"Reading {file.name}"):
-                n = store.add_document(subjects[subject], file.name, file.getvalue())
-            st.success(f"{file.name}: " + (f"added {n} chunks" if n else "already added"))
+            llm = ChatLLM()
+            with st.spinner("Searching your notes"):
+                query = standalone_question(llm, history, question)
+                sources = make_sources(store.search(subject_id, query))
+            if not sources:
+                st.info("Add some notes to this subject first.")
+            else:
+                answer = st.write_stream(llm.stream(build_prompt(history, question, sources)))
+                show_sources(sources)
+                if answer:  # save only complete turns
+                    store.save_turn(subject_id, question, answer, sources)
         except Exception as e:
-            st.error(f"{file.name}: {e}")
-
-question = st.text_input("Search your notes")
-if question.strip():
-    results = store.search(subjects[subject], question)
-    if not results:
-        st.info("No notes in this subject yet.")
-    for filename, page, text, score in results:
-        with st.expander(f"{filename}, page {page} (similarity {score:.2f})"):
-            st.text(text)
+            st.error(f"Couldn't answer: {e}")
 
 store.close()

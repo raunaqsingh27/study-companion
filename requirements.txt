@@ -6,3 +6,5 @@ pypdf==7.4.2
 numpy
 python-dotenv==1.2.4
 pytest==9.1.1
+
+groq

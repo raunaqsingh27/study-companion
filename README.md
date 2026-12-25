@@ -1,6 +1,6 @@
 # Study companion
 
-Step 1: upload notes per subject and search them by meaning, with page numbers.
+Upload notes per subject and chat with them, with page citations and saved chat memory.
 
 ## Run it
 Needs Python 3.10+ and Docker.
@@ -14,5 +14,3 @@ Needs Python 3.10+ and Docker.
 
 Tests (no API key needed): `python -m pytest`
 
-## Done when
-Ask 10 questions from your own notes and check the right page is in the top 5.
