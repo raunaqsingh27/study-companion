@@ -1,5 +1,6 @@
 """Subjects, documents and chunks in Postgres + pgvector."""
 import hashlib
+import os
 
 import numpy as np
 import psycopg
@@ -26,6 +27,17 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL, content TEXT NOT NULL,
     sources JSONB NOT NULL DEFAULT '[]');
 """
+
+
+def fuse(rankings, c=60):
+    """Reciprocal rank fusion: chunks ranked high in either list rise."""
+    scores, rows = {}, {}
+    for ranking in rankings:
+        for rank, row in enumerate(ranking, start=1):
+            scores[row[0]] = scores.get(row[0], 0) + 1 / (c + rank)
+            rows[row[0]] = row
+    best = sorted(scores, key=scores.get, reverse=True)
+    return [(*rows[i][1:4], scores[i]) for i in best]
 
 
 class Store:
@@ -72,14 +84,35 @@ class Store:
                     "VALUES (%s, %s, %s, %s)", (doc_id, page, text, vector))
         return len(chunks)
 
-    def search(self, subject_id: int, question: str, k: int = 5) -> list[tuple]:
-        """(filename, page, text, similarity), from this subject only."""
-        vector = np.array(self.embedder.query(question))
-        return self.db.execute(
-            "SELECT d.filename, c.page, c.content, 1 - (c.embedding <=> %s) "
+    def search(self, subject_id: int, question: str, k: int = 5,
+               mode: str | None = None, vector=None) -> list[tuple]:
+        """(filename, page, text, score), from this subject only.
+
+        mode "vector" matches meaning; "hybrid" also matches exact words.
+        """
+        mode = mode or os.getenv("SEARCH_MODE", "vector")
+        if vector is None:
+            vector = self.embedder.query(question)
+        vector = np.array(vector)
+        depth = 20 if mode == "hybrid" else k
+        by_meaning = self.db.execute(
+            "SELECT c.id, d.filename, c.page, c.content, 1 - (c.embedding <=> %s) "
             "FROM chunks c JOIN documents d ON d.id = c.document_id "
             "WHERE d.subject_id = %s ORDER BY c.embedding <=> %s LIMIT %s",
-            (vector, subject_id, vector, k)).fetchall()
+            (vector, subject_id, vector, depth)).fetchall()
+        if mode != "hybrid":
+            return [row[1:] for row in by_meaning]
+        # Keyword search: any of the question's words may match (OR, not AND).
+        by_words = self.db.execute(
+            "WITH q AS (SELECT replace(plainto_tsquery('english', %s)::text, "
+            "'&', '|')::tsquery AS query) "
+            "SELECT c.id, d.filename, c.page, c.content, 0 "
+            "FROM q, chunks c JOIN documents d ON d.id = c.document_id "
+            "WHERE d.subject_id = %s "
+            "AND to_tsvector('english', c.content) @@ q.query "
+            "ORDER BY ts_rank_cd(to_tsvector('english', c.content), q.query) DESC "
+            "LIMIT %s", (question, subject_id, depth)).fetchall()
+        return fuse([by_meaning, by_words])[:k]
 
     # Chat memory: one saved thread per subject.
     def history(self, subject_id: int) -> list[tuple]:

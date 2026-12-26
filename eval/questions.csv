@@ -1,0 +1,21 @@
+question,pages,must_contain
+What are the applications of DBMS?,5,Banking
+Which textbooks are recommended for this course?,2,Silberschatz
+What topics does Unit IV cover?,1,Serializability
+What is the difference between data and a record?,3,Record
+What are the columns of a relation called?,3;4,Attribute
+What is the primary goal of a DBMS?,4,primary goal
+Which industry was among the first to use databases across locations?,5,Airlines were among
+What is data redundancy and inconsistency?,6,redundancy and inconsistency
+Why is it hard to get a new report from a file-processing system?,6,Difficulty in accessing
+What are integrity problems?,6,Integrity problems
+What if the system fails halfway through a money transfer?,7,Atomicity
+What goes wrong when two clerks update a balance together?,7,Concurrent
+What are the disadvantages of DBMS?,8,Disadvantages
+What is data independence?,8;9,independence
+What are the three levels of data abstraction?,9,Physical level
+Which level shows only part of the database?,9,View level
+What is GPA used for in the university example?,5,GPA
+What can a DBA do for security?,8,authorization
+Give an example of an integrity constraint on customers.,8,Meerut
+Who decides what information to keep in the database?,9,administrators
