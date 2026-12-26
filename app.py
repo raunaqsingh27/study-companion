@@ -3,6 +3,7 @@ import os
 import streamlit as st
 from dotenv import load_dotenv
 
+from study.auth import load_secrets, sign_in
 from study.chat import ChatLLM, build_prompt, make_sources, standalone_question
 from study.embed import GeminiEmbedder
 from study.quiz_ui import show_quiz
@@ -11,12 +12,14 @@ from study.store import Store
 load_dotenv()
 st.set_page_config("Study companion")
 st.title("Study companion")
+load_secrets()
+owner = sign_in()
 
 if not os.getenv("GEMINI_API_KEY") or not os.getenv("DATABASE_URL"):
     st.error("Copy .env.example to .env and fill it in, then restart.")
     st.stop()
 
-store = Store(os.environ["DATABASE_URL"], GeminiEmbedder())
+store = Store(os.environ["DATABASE_URL"], GeminiEmbedder(), owner)
 
 
 def show_sources(sources):

@@ -12,7 +12,10 @@ from .quiz import schedule
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS subjects (
-    id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    id SERIAL PRIMARY KEY, name TEXT NOT NULL);
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'local';
+ALTER TABLE subjects DROP CONSTRAINT IF EXISTS subjects_name_key;
+CREATE UNIQUE INDEX IF NOT EXISTS subjects_owner_name ON subjects (owner, name);
 CREATE TABLE IF NOT EXISTS documents (
     id SERIAL PRIMARY KEY,
     subject_id INT NOT NULL REFERENCES subjects ON DELETE CASCADE,
@@ -50,8 +53,9 @@ def fuse(rankings, c=60):
 
 
 class Store:
-    def __init__(self, dsn: str, embedder):
+    def __init__(self, dsn: str, embedder, owner: str | None = None):
         self.embedder = embedder
+        self.owner = owner or os.getenv("OWNER", "local")
         self.db = psycopg.connect(dsn, autocommit=True)
         self.db.execute("CREATE EXTENSION IF NOT EXISTS vector")
         register_vector(self.db)
@@ -62,11 +66,14 @@ class Store:
 
     def create_subject(self, name: str):
         self.db.execute(
-            "INSERT INTO subjects (name) VALUES (%s) ON CONFLICT DO NOTHING",
-            (name.strip(),))
+            "INSERT INTO subjects (owner, name) VALUES (%s, %s) "
+            "ON CONFLICT DO NOTHING", (self.owner, name.strip()))
 
     def subjects(self) -> dict[str, int]:
-        rows = self.db.execute("SELECT name, id FROM subjects ORDER BY name")
+        # Every other query takes a subject id, and ids only come from here.
+        rows = self.db.execute(
+            "SELECT name, id FROM subjects WHERE owner=%s ORDER BY name",
+            (self.owner,))
         return dict(rows.fetchall())
 
     def add_document(self, subject_id: int, filename: str, data: bytes) -> int:
