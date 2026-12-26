@@ -2,7 +2,7 @@
 
 Chat with your own notes, get answers with page citations, and quiz yourself on what you keep getting wrong.
 
-**Live demo:** https://YOUR-APP.streamlit.app (invite only)
+**Live demo:** https://adhyay-study-companion.streamlit.app (invite only)
 
 ![Chat with citations](docs/chat.png)
 ![Quiz and weak topics](docs/quiz.png)
