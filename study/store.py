@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from pgvector.psycopg import register_vector
 
 from .pdf import chunk_pages, read_pages
+from .quiz import schedule
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS subjects (
@@ -26,6 +27,14 @@ CREATE TABLE IF NOT EXISTS messages (
     subject_id INT NOT NULL REFERENCES subjects ON DELETE CASCADE,
     role TEXT NOT NULL, content TEXT NOT NULL,
     sources JSONB NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS questions (
+    id SERIAL PRIMARY KEY,
+    subject_id INT NOT NULL REFERENCES subjects ON DELETE CASCADE,
+    chunk_id INT NOT NULL REFERENCES chunks ON DELETE CASCADE,
+    topic TEXT NOT NULL, question TEXT NOT NULL, options JSONB NOT NULL,
+    answer INT NOT NULL, explanation TEXT NOT NULL,
+    box INT NOT NULL DEFAULT 0, due TIMESTAMPTZ NOT NULL DEFAULT now(),
+    seen INT NOT NULL DEFAULT 0, correct INT NOT NULL DEFAULT 0);
 """
 
 
@@ -132,3 +141,55 @@ class Store:
 
     def clear_history(self, subject_id: int):
         self.db.execute("DELETE FROM messages WHERE subject_id=%s", (subject_id,))
+
+    # Quiz: questions are saved, so reviewing them costs no API calls.
+    def source_chunks(self, subject_id: int, n: int = 4) -> list[tuple]:
+        """Chunks with the fewest questions so far, in random order among ties."""
+        return self.db.execute(
+            "SELECT c.id, c.content FROM chunks c "
+            "JOIN documents d ON d.id = c.document_id "
+            "LEFT JOIN questions q ON q.chunk_id = c.id "
+            "WHERE d.subject_id=%s GROUP BY c.id "
+            "ORDER BY count(q.id), random() LIMIT %s", (subject_id, n)).fetchall()
+
+    def add_question(self, subject_id, chunk_id, q: dict):
+        self.db.execute(
+            "INSERT INTO questions (subject_id, chunk_id, topic, question, "
+            "options, answer, explanation) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (subject_id, chunk_id, q["topic"], q["question"],
+             Jsonb(q["options"]), q["answer"], q["explanation"]))
+
+    def due_questions(self, subject_id: int, n: int = 5) -> list[dict]:
+        """Missed and due reviews first, then questions never attempted."""
+        rows = self.db.execute(
+            "SELECT q.id, q.topic, q.question, q.options, q.answer, "
+            "q.explanation, d.filename, c.page FROM questions q "
+            "JOIN chunks c ON c.id = q.chunk_id "
+            "JOIN documents d ON d.id = c.document_id "
+            "WHERE q.subject_id=%s AND q.due <= now() "
+            "ORDER BY (q.seen = 0), q.box, q.due LIMIT %s", (subject_id, n))
+        keys = ("id", "topic", "question", "options", "answer",
+                "explanation", "file", "page")
+        return [dict(zip(keys, row)) for row in rows.fetchall()]
+
+    def record_answer(self, question_id: int, is_correct: bool):
+        box = self.db.execute(
+            "SELECT box FROM questions WHERE id=%s", (question_id,)).fetchone()[0]
+        box, days = schedule(box, is_correct)
+        self.db.execute(
+            "UPDATE questions SET box=%s, due = now() + %s * interval '1 day', "
+            "seen = seen + 1, correct = correct + %s WHERE id=%s",
+            (box, days, int(is_correct), question_id))
+
+    def topics(self, subject_id: int) -> list[str]:
+        return [r[0] for r in self.db.execute(
+            "SELECT DISTINCT topic FROM questions WHERE subject_id=%s",
+            (subject_id,)).fetchall()]
+
+    def topic_scores(self, subject_id: int) -> list[tuple]:
+        """(topic, correct, attempts), weakest first."""
+        return self.db.execute(
+            "SELECT topic, sum(correct), sum(seen) FROM questions "
+            "WHERE subject_id=%s GROUP BY topic HAVING sum(seen) > 0 "
+            "ORDER BY sum(correct)::float / sum(seen), sum(seen) DESC",
+            (subject_id,)).fetchall()

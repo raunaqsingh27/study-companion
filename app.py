@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 
 from study.chat import ChatLLM, build_prompt, make_sources, standalone_question
 from study.embed import GeminiEmbedder
+from study.quiz_ui import show_quiz
 from study.store import Store
 
 load_dotenv()
@@ -40,6 +41,7 @@ if not subject:
 subject_id = subjects[subject]
 
 with st.sidebar:
+    mode = st.radio("Mode", ["Chat", "Quiz"], horizontal=True)
     files = st.file_uploader(f"Notes for {subject}", type="pdf",
                              accept_multiple_files=True)
     if st.button("Add notes", disabled=not files):
@@ -52,6 +54,11 @@ with st.sidebar:
                 st.error(f"{file.name}: {e}")
     if st.button("Clear chat"):
         store.clear_history(subject_id)
+
+if mode == "Quiz":
+    show_quiz(store, subject_id)
+    store.close()
+    st.stop()
 
 history = store.history(subject_id)
 for role, content, sources in history:
